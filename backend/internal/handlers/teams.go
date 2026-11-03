@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/core-team-builder/backend/internal/auth"
+	"github.com/core-team-builder/backend/internal/discordfmt"
 	"github.com/core-team-builder/backend/internal/models"
 )
 
@@ -290,6 +292,12 @@ func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request) {
 	if req.ExpectedUpdatedAt != nil {
 		expected = *req.ExpectedUpdatedAt
 	}
+	// Remember the old schedule so posts can follow it if it changes below.
+	var oldDays []string
+	var oldTime string
+	if before, err := s.teams.Get(r.Context(), teamID); err == nil {
+		oldDays, oldTime = before.ScheduleDays, before.ScheduleTime
+	}
 	if err := s.teams.Save(r.Context(), teamID, req.Name, days, scheduleTime, req.EncountersEnabled, postFooter, dmFooter, signupPost, req.AutoSharePoolViewers, req.PreMade, premadePost, req.SimpleSignup, req.WaitlistEnabled, models.NormalizeSimpleSignupStyle(req.SimpleSignupStyle), roles, expected); err != nil {
 		if errors.Is(err, models.ErrVersionConflict) {
 			writeError(w, http.StatusConflict, "this team was changed by someone else; reload to get the latest")
@@ -298,6 +306,17 @@ func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request) {
 		log.Printf("update team: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not update team")
 		return
+	}
+
+	// A schedule change moves the run date of posts already in Discord (their
+	// date is otherwise locked at first post time). Best effort: a failure here
+	// shouldn't fail the save.
+	if s.discord != nil && (!slices.Equal(oldDays, days) || oldTime != scheduleTime) {
+		if unix, ok := discordfmt.NextRunUnix(days, scheduleTime); ok {
+			if _, err := s.discord.RescheduleUpcomingPosts(r.Context(), teamID, time.Unix(unix, 0).UTC()); err != nil {
+				log.Printf("reschedule posts for team %d: %v", teamID, err)
+			}
+		}
 	}
 
 	// When auto-share is on, reconcile the member pool into viewer shares so

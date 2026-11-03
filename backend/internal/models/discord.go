@@ -378,6 +378,50 @@ func (s *DiscordStore) RecordPost(ctx context.Context, messageID, channelID stri
 	return err
 }
 
+// RescheduleUpcomingPosts moves every tracked, not-yet-started /coreteam post in
+// the team's bound channels to a new run time, for when the team's schedule
+// changes after posting. Without it the run date locked at first post time
+// (see RecordPost) would keep showing the old schedule. Each moved post is also
+// marked for a re-render, and its pre-run ping / RSVP reminder flags are
+// cleared since they were for the old time. An auto post already made for an
+// upcoming run is re-pointed at the new run so the scheduler doesn't post it
+// again. Posts whose run has already started are history and are left alone.
+// Returns how many posts moved.
+func (s *DiscordStore) RescheduleUpcomingPosts(ctx context.Context, teamID int64, runAt time.Time) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	const movePosts = `
+		UPDATE discord_posts
+		   SET run_at = $2,
+		       pinged_at = NULL,
+		       reminded_at = NULL,
+		       refresh_requested_at = now()
+		 WHERE run_at > now()
+		   AND run_at <> $2
+		   AND auto_deleted_at IS NULL
+		   AND channel_id IN (SELECT channel_id FROM discord_channels WHERE team_id = $1)`
+	tag, err := tx.Exec(ctx, movePosts, teamID, runAt)
+	if err != nil {
+		return 0, err
+	}
+	if tag.RowsAffected() > 0 {
+		const moveAutoPost = `
+			UPDATE team_auto_post SET auto_posted_run_at = $2
+			 WHERE team_id = $1 AND auto_posted_run_at > now()`
+		if _, err := tx.Exec(ctx, moveAutoPost, teamID, runAt); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // GetPostRunAt returns the run date locked for a tracked post as a Unix
 // timestamp (seconds), or 0 when the post has no recorded run time (NULL run_at)
 // or isn't tracked. Used to re-render a post with the date fixed at first post

@@ -144,6 +144,7 @@ type discordStore interface {
 	UnlinkUser(ctx context.Context, userID int64) error
 	GetLink(ctx context.Context, userID int64) (models.DiscordLink, error)
 	GetUserByDiscordID(ctx context.Context, discordUserID string) (int64, error)
+	RescheduleUpcomingPosts(ctx context.Context, teamID int64, runAt time.Time) (int64, error)
 }
 
 // Compile-time proof that the production stores still satisfy the interfaces

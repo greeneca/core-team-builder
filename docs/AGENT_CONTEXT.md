@@ -380,6 +380,13 @@ column; the `User` JSON model hides it (`json:"-"`).
   `Intl.DateTimeFormat().resolvedOptions().timeZone`, before saving). Players,
   encounters, and groupings are **not** part of this call — they belong to a
   roster and have their own roster-scoped endpoints (see "Rosters model" below).
+- **Schedule change vs. posted runs**: a post's run date is locked at first post
+  time (`discord_posts.run_at`), so `handleUpdateTeam` calls
+  `DiscordStore.RescheduleUpcomingPosts` when `schedule_days`/`schedule_time`
+  change. It moves the team's not-yet-started posts to the new next run, clears
+  their ping/reminder flags, marks them for re-render, and re-points
+  `team_auto_post.auto_posted_run_at` so auto post doesn't post again. Started
+  posts are left alone. Skipped when the new schedule has no concrete next run.
 - **Autosave (UI)**: there are no Save buttons. Changes are persisted
   automatically and debounced/coalesced (~700ms) via `scheduleAutosave` in
   `app.js`: text inputs save on `change` (blur — "input finished"), while

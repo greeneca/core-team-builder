@@ -241,3 +241,73 @@ func TestAnyActiveRosterEditMarksUpcomingPostsForRefresh(t *testing.T) {
 		t.Error("a post whose run already started was marked")
 	}
 }
+
+// TestScheduleChangeMovesUpcomingPosts defends the rule that changing a team's
+// schedule moves the run date of posts already in Discord (it is otherwise
+// locked at first post time). Only the team's not-yet-started posts move; a
+// started post, another team's post, and a save that leaves the schedule alone
+// keep their dates. Moved posts are marked for re-render.
+func TestScheduleChangeMovesUpcomingPosts(t *testing.T) {
+	api := newTestAPI(t)
+	owner := api.registerUser("founder")
+	team := api.createTeam(owner, "Sunday Core")
+	other := api.createTeam(owner, "Other Core")
+	api.bindChannel(team.ID, "g1", "100", "trials")
+	api.bindChannel(other.ID, "g1", "200", "other")
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	old := now.Add(24 * time.Hour)
+	started := now.Add(-time.Hour)
+	for id, c := range map[string]struct {
+		channel string
+		runAt   time.Time
+	}{
+		"upcoming":   {"100", old},
+		"started":    {"100", started},
+		"other-team": {"200", old},
+	} {
+		if _, err := api.pool.Exec(ctx, `INSERT INTO discord_posts (message_id, channel_id, run_at, pinged_at) VALUES ($1, $2, $3, now())`, id, c.channel, c.runAt); err != nil {
+			t.Fatalf("insert post %s: %v", id, err)
+		}
+	}
+	runAt := func(id string) (time.Time, bool) {
+		t.Helper()
+		var at time.Time
+		var marked bool
+		if err := api.pool.QueryRow(ctx, `SELECT run_at, refresh_requested_at IS NOT NULL FROM discord_posts WHERE message_id = $1`, id).Scan(&at, &marked); err != nil {
+			t.Fatal(err)
+		}
+		return at, marked
+	}
+
+	body := updatePayload("Sunday Core")
+	body["schedule_days"] = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+	body["schedule_time"] = "12:00"
+	api.do(http.MethodPut, fmt.Sprintf("/api/teams/%d", team.ID), owner.token, body).expect(http.StatusOK)
+
+	got, marked := runAt("upcoming")
+	if got.Equal(old) || !got.After(now) {
+		t.Errorf("upcoming post run_at = %v, want the new next run (not %v)", got, old)
+	}
+	if !marked {
+		t.Error("the moved post was not marked for refresh")
+	}
+	var pinged bool
+	if err := api.pool.QueryRow(ctx, `SELECT pinged_at IS NOT NULL FROM discord_posts WHERE message_id = 'upcoming'`).Scan(&pinged); err != nil || pinged {
+		t.Errorf("pinged_at should be cleared for the new time (err=%v, pinged=%v)", err, pinged)
+	}
+	if got, marked := runAt("started"); !got.Equal(started) || marked {
+		t.Errorf("a started post must be untouched (run_at %v, marked for refresh %v)", got, marked)
+	}
+	if got, _ := runAt("other-team"); !got.Equal(old) {
+		t.Errorf("another team's post moved to %v", got)
+	}
+
+	// Saving again with the same schedule leaves the date alone.
+	moved, _ := runAt("upcoming")
+	api.do(http.MethodPut, fmt.Sprintf("/api/teams/%d", team.ID), owner.token, body).expect(http.StatusOK)
+	if got, _ := runAt("upcoming"); !got.Equal(moved) {
+		t.Errorf("an unchanged schedule moved the post from %v to %v", moved, got)
+	}
+}
