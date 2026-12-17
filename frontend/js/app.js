@@ -214,7 +214,7 @@
         ? team.simple_signup
           ? "Signup template · simple (roles only)"
           : "Signup template · advanced (per slot)"
-        : formatSchedule(team.schedule_days, team.schedule_time);
+        : formatSchedule(team.schedule_days, team.schedule_time, team.schedule_timezone);
       card.querySelector(".team-card-open").addEventListener("click", () => openTeam(team.id));
       card.querySelector(".team-card-share").addEventListener("click", () => openShare(team.id));
       const deleteBtn = card.querySelector(".team-card-delete");
@@ -294,6 +294,7 @@
       name: team.name,
       schedule_days: team.schedule_days || [],
       schedule_time: team.schedule_time || "",
+      schedule_timezone: team.schedule_timezone || "",
       encounters_enabled: team.encounters_enabled === true,
       post_footer: team.post_footer || "",
       dm_footer: team.dm_footer || "",
@@ -1207,12 +1208,12 @@
   function renderSchedule(editable) {
     const container = el("schedule-days");
     container.innerHTML = "";
-    // Stored days+time are UTC. Convert the time to the viewer's zone and shift
-    // the days by the same midnight-crossing delta so the checkboxes and time
-    // stay consistent (and round-trip back to the same UTC pair on save).
+    // Stored days+time are wall-clock in the team's schedule zone (UTC for a
+    // legacy team). Show them in the viewer's zone, shifting the days by the same
+    // midnight-crossing delta so the checkboxes and time stay consistent.
     const localZone = localTimezone();
-    const conv = convertWallTimeFull(currentTeam.schedule_time, "UTC", localZone);
-    const selected = new Set(shiftDayKeys(currentTeam.schedule_days || [], conv.dayDelta));
+    const view = storedScheduleInViewerZone();
+    const selected = new Set(view.days);
 
     DAYS.forEach((d) => {
       const label = document.createElement("label");
@@ -1229,17 +1230,32 @@
       container.appendChild(label);
     });
 
-    // The stored time is in UTC. Always show/edit it in the **viewer's**
+    // Always show/edit the stored time in the **viewer's**
     // current timezone, using the custom hour/minute picker so the value can
     // only be a quarter-hour boundary. A legacy off-grid value is snapped to
     // the nearest option so it still matches (and is re-saved on grid).
     const hourSel = el("schedule-hour");
     const minSel = el("schedule-minute");
     populateTimeOptions();
-    setScheduleTime(currentTeam.schedule_time ? snapTimeTo15(conv.time) : "");
+    setScheduleTime(view.time);
     hourSel.disabled = !editable;
     minSel.disabled = !editable;
     el("schedule-tz-note").textContent = `(in your timezone: ${localZone})`;
+  }
+
+  // The team's stored schedule (days + time, wall-clock in its schedule zone —
+  // UTC when the team predates schedule_timezone) expressed in the viewer's
+  // current zone: { days, time }, the same shape the inputs hold.
+  function storedScheduleInViewerZone() {
+    const conv = convertWallTimeFull(
+      currentTeam.schedule_time,
+      currentTeam.schedule_timezone || "UTC",
+      localTimezone()
+    );
+    return {
+      days: shiftDayKeys(currentTeam.schedule_days || [], conv.dayDelta),
+      time: currentTeam.schedule_time ? snapTimeTo15(conv.time) : "",
+    };
   }
 
   // Fill the schedule hour/minute <select>s: the hour select has a leading
@@ -1523,15 +1539,31 @@
 
   // Build the team's non-roster save payload (everything except players).
   function metaPayload(name) {
-    // The time input is in the viewer's current zone; store it (and the days) in
-    // UTC so any viewer can convert back to their own zone. When the time
-    // crosses midnight on conversion, shift the days by the same delta so the
-    // stored UTC day/time pair stays consistent.
-    const scheduleConv = convertWallTimeFull(scheduleTimeValue(), localTimezone(), "UTC");
+    // The schedule inputs show the viewer's zone, but the schedule is stored as
+    // wall-clock in a zone (schedule_timezone) so the run keeps its local hour
+    // across DST. If the inputs still match what is stored, send the stored
+    // schedule back untouched (so a viewer in another zone saving something else
+    // doesn't re-anchor it). Otherwise it was edited, or is a legacy UTC
+    // schedule: store it in the editor's own zone.
+    const days = collectScheduleDays();
+    const time = scheduleTimeValue();
+    const stored = storedScheduleInViewerZone();
+    const unchanged =
+      !!currentTeam.schedule_timezone &&
+      time === stored.time &&
+      days.slice().sort().join() === stored.days.slice().sort().join();
+    const schedule = unchanged
+      ? {
+          days: currentTeam.schedule_days || [],
+          time: currentTeam.schedule_time || "",
+          zone: currentTeam.schedule_timezone,
+        }
+      : { days, time, zone: time ? localTimezone() : currentTeam.schedule_timezone || "" };
     return {
       name,
-      schedule_days: shiftDayKeys(collectScheduleDays(), scheduleConv.dayDelta),
-      schedule_time: scheduleConv.time,
+      schedule_days: schedule.days,
+      schedule_time: schedule.time,
+      schedule_timezone: schedule.zone,
       encounters_enabled: encountersEnabled(),
       post_footer: el("post-footer-input") ? el("post-footer-input").value : "",
       dm_footer: el("dm-footer-input") ? el("dm-footer-input").value : "",

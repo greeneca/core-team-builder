@@ -38,7 +38,7 @@ type teamStore interface {
 	CountOwned(ctx context.Context, ownerID int64) (int, error)
 	ListForUser(ctx context.Context, userID int64) ([]models.Team, error)
 	Get(ctx context.Context, teamID int64) (*models.Team, error)
-	Save(ctx context.Context, teamID int64, name string, days []string, scheduleTime string, encountersEnabled bool, postFooter string, dmFooter string, signupPost string, autoSharePoolViewers bool, preMade bool, premadePost string, simpleSignup bool, waitlistEnabled bool, simpleSignupStyle string, roles models.TeamRoles, expectedUpdatedAt time.Time) error
+	Save(ctx context.Context, teamID int64, name string, days []string, scheduleTime string, scheduleTimezone string, encountersEnabled bool, postFooter string, dmFooter string, signupPost string, autoSharePoolViewers bool, preMade bool, premadePost string, simpleSignup bool, waitlistEnabled bool, simpleSignupStyle string, roles models.TeamRoles, expectedUpdatedAt time.Time) error
 	SavePlayer(ctx context.Context, rosterID int64, p models.Player, expectedUpdatedAt time.Time) (*models.Player, error)
 	GetRoles(ctx context.Context, teamID int64) (models.TeamRoles, error)
 	Delete(ctx context.Context, teamID int64) error

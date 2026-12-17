@@ -350,10 +350,11 @@ in `docs/AGENT_CONTEXT.md`):
 ```
 
 - `schedule_days` ⊆ `mon,tue,wed,thu,fri,sat,sun` (validated, de-duped, ordered).
-- `schedule_time` is `""` or `"HH:MM"` (24h) **in UTC**; anything else returns
-  `400`. There is no manual timezone picker — the UI converts the time from the
-  viewer's current zone to UTC before saving and back to the viewer's zone on
-  load, so each viewer sees the time in their own zone.
+- `schedule_time` is `""` or `"HH:MM"` (24h); anything else returns `400`. It and
+  `schedule_days` are wall-clock in `schedule_timezone` (an IANA zone; `""` =
+  UTC, for older clients; an unknown zone returns `400`), so the run keeps its
+  local hour across DST. There is no manual timezone picker — the UI saves the
+  editor's current zone and shows each viewer the time in their own zone.
 - `encounters_enabled` (bool, default `false`) toggles whether the UI surfaces
   the multi-encounter section; the team always keeps ≥1 encounter regardless.
 - `post_footer` / `dm_footer` are free-form text (≤2000 runes each, trailing

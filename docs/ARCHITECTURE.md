@@ -221,7 +221,8 @@ rows. Managed via `PasswordResetStore`.
 | name           | varchar(100)      | not null                                   |
 | owner_id       | bigint            | FK → `users(id)`, cascade                  |
 | schedule_days  | text[]            | weekday keys, e.g. `{mon,wed}` (default `{}`) |
-| schedule_time  | varchar(5)        | `"HH:MM"` 24h **in UTC**, `''` when unset  |
+| schedule_time  | varchar(5)        | `"HH:MM"` 24h wall-clock in `schedule_timezone`, `''` when unset |
+| schedule_timezone | text           | IANA zone the days/time are in (keeps the run at the same local hour across DST); `''` = legacy UTC; `064_team_schedule_timezone.sql` |
 | encounters_enabled | boolean       | surface multi-encounter UI; default `false`; `017_team_encounters_enabled.sql` |
 | post_footer    | text              | Discord bot `/coreteam post` footer (default `''`); `018_team_signup_note.sql` → `029_team_bot_footers.sql` |
 | dm_footer      | text              | Discord bot build-details DM footer (default `''`); `019_team_detailed_header.sql` → `029_team_bot_footers.sql` |
@@ -237,11 +238,12 @@ rows. Managed via `PasswordResetStore`.
 | updated_at     | timestamptz       | auto-updated via trigger                   |
 
 The trial schedule lives on `teams` (`004_team_schedule.sql`). `schedule_time`
-is stored in UTC and converted to/from each viewer's current timezone in the
-browser; the old per-team `schedule_timezone` column was removed in
-`010_drop_schedule_timezone.sql`, and the `team_timezones` list of extra display
+(with `schedule_days`) is wall-clock in `schedule_timezone`, so DST changes don't
+move the run's local hour, and is converted to each viewer's current timezone in
+the browser. (An earlier `schedule_timezone` column was removed in
+`010_drop_schedule_timezone.sql` and re-added by `064`; the `team_timezones` list of extra display
 zones (`009_team_timezones.sql`) was removed in `031_drop_team_timezones.sql`
-(viewers always see their own zone). `encounters_enabled` gates the
+(viewers always see their own zone)). `encounters_enabled` gates the
 multi-encounter UI (off → only the first encounter shows); `post_footer` /
 `dm_footer` are free-form footers the Discord bot appends to its `/coreteam post`
 overview and its build-details DM respectively (see `docs/AGENT_CONTEXT.md`

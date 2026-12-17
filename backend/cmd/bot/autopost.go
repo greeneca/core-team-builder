@@ -57,7 +57,7 @@ func (b *bot) autoPostTeam(ctx context.Context, session *discordgo.Session, now 
 		log.Printf("scheduler: auto post load team %d: %v", due.TeamID, err)
 		return
 	}
-	runUnix, ok := discordfmt.NextRunUnix(team.ScheduleDays, team.ScheduleTime)
+	runUnix, ok := discordfmt.NextRunUnix(team.ScheduleDays, team.ScheduleTime, team.ScheduleTimezone)
 	if !ok || !autoPostDue(now, runUnix, time.Duration(due.LeadMinutes)*time.Minute, due.LastPostedAt) {
 		return
 	}

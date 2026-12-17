@@ -156,9 +156,11 @@ func (s *Server) handleGetTeam(w http.ResponseWriter, r *http.Request) {
 type updateTeamRequest struct {
 	Name         string   `json:"name"`
 	ScheduleDays []string `json:"schedule_days"`
-	// ScheduleTime is the recurring trial time in UTC ("HH:MM"); the client
-	// converts from the editor's current timezone before sending.
-	ScheduleTime string `json:"schedule_time"`
+	// ScheduleTime is the recurring trial time ("HH:MM") and ScheduleDays its
+	// weekdays, both wall-clock in ScheduleTimezone (an IANA zone) so the run
+	// keeps its local hour across DST. An empty zone means UTC (older clients).
+	ScheduleTime     string `json:"schedule_time"`
+	ScheduleTimezone string `json:"schedule_timezone"`
 	// EncountersEnabled toggles whether the team uses multiple encounters.
 	EncountersEnabled bool `json:"encounters_enabled"`
 	// PostFooter is the free-form footer the bot appends to its /coreteam post.
@@ -245,6 +247,18 @@ func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scheduleTimezone := strings.TrimSpace(req.ScheduleTimezone)
+	if scheduleTimezone != "" {
+		if len(scheduleTimezone) > 64 {
+			writeError(w, http.StatusBadRequest, "invalid schedule timezone")
+			return
+		}
+		if _, err := time.LoadLocation(scheduleTimezone); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid schedule timezone")
+			return
+		}
+	}
+
 	// A team has exactly TeamSize slots, so a payload with more player entries
 	// than that is malformed (or abusive) — reject before doing per-row work.
 	if len(req.Players) > models.TeamSize {
@@ -294,11 +308,11 @@ func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	// Remember the old schedule so posts can follow it if it changes below.
 	var oldDays []string
-	var oldTime string
+	var oldTime, oldZone string
 	if before, err := s.teams.Get(r.Context(), teamID); err == nil {
-		oldDays, oldTime = before.ScheduleDays, before.ScheduleTime
+		oldDays, oldTime, oldZone = before.ScheduleDays, before.ScheduleTime, before.ScheduleTimezone
 	}
-	if err := s.teams.Save(r.Context(), teamID, req.Name, days, scheduleTime, req.EncountersEnabled, postFooter, dmFooter, signupPost, req.AutoSharePoolViewers, req.PreMade, premadePost, req.SimpleSignup, req.WaitlistEnabled, models.NormalizeSimpleSignupStyle(req.SimpleSignupStyle), roles, expected); err != nil {
+	if err := s.teams.Save(r.Context(), teamID, req.Name, days, scheduleTime, scheduleTimezone, req.EncountersEnabled, postFooter, dmFooter, signupPost, req.AutoSharePoolViewers, req.PreMade, premadePost, req.SimpleSignup, req.WaitlistEnabled, models.NormalizeSimpleSignupStyle(req.SimpleSignupStyle), roles, expected); err != nil {
 		if errors.Is(err, models.ErrVersionConflict) {
 			writeError(w, http.StatusConflict, "this team was changed by someone else; reload to get the latest")
 			return
@@ -311,8 +325,8 @@ func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request) {
 	// A schedule change moves the run date of posts already in Discord (their
 	// date is otherwise locked at first post time). Best effort: a failure here
 	// shouldn't fail the save.
-	if s.discord != nil && (!slices.Equal(oldDays, days) || oldTime != scheduleTime) {
-		if unix, ok := discordfmt.NextRunUnix(days, scheduleTime); ok {
+	if s.discord != nil && (!slices.Equal(oldDays, days) || oldTime != scheduleTime || oldZone != scheduleTimezone) {
+		if unix, ok := discordfmt.NextRunUnix(days, scheduleTime, scheduleTimezone); ok {
 			if _, err := s.discord.RescheduleUpcomingPosts(r.Context(), teamID, time.Unix(unix, 0).UTC()); err != nil {
 				log.Printf("reschedule posts for team %d: %v", teamID, err)
 			}

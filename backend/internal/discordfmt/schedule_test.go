@@ -122,7 +122,7 @@ func TestNextRunUnixAt(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := nextRunUnixAt(tc.days, tc.hhmm, tc.now)
+			got, ok := nextRunUnixAt(tc.days, tc.hhmm, "", tc.now)
 			if !ok {
 				t.Fatalf("got ok = false, want a run at %s", tc.want)
 			}
@@ -154,7 +154,7 @@ func TestNextRunUnixAtUnset(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if unix, ok := nextRunUnixAt(tc.days, tc.hhmm, now); ok {
+			if unix, ok := nextRunUnixAt(tc.days, tc.hhmm, "", now); ok {
 				t.Errorf("got %d, want no next run", unix)
 			}
 		})
@@ -166,7 +166,7 @@ func TestNextRunUnixAtUnset(t *testing.T) {
 func TestNextRunUnixAtIgnoresUnknownDays(t *testing.T) {
 	now := at(2026, time.September, 16, 10, 0) // Wednesday
 
-	got, ok := nextRunUnixAt([]string{"someday", "fri"}, "20:00", now)
+	got, ok := nextRunUnixAt([]string{"someday", "fri"}, "20:00", "", now)
 	if !ok {
 		t.Fatal("got ok = false, want the recognized day to still schedule a run")
 	}
@@ -183,12 +183,55 @@ func TestNextRunUnixUsesTheRealClock(t *testing.T) {
 	days := []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 	hhmm := time.Now().UTC().Add(30 * time.Minute).Format("15:04")
 
-	got, ok := NextRunUnix(days, hhmm)
+	got, ok := NextRunUnix(days, hhmm, "")
 	if !ok {
 		t.Fatal("got ok = false, want a next run for a daily schedule")
 	}
 	delta := time.Until(time.Unix(got, 0))
 	if delta <= 0 || delta > time.Hour {
 		t.Errorf("next run is %v away, want it within the next hour", delta)
+	}
+}
+
+// TestNextRunUnixAtKeepsLocalHourAcrossDST defends the rule that a schedule in
+// a zone keeps the same wall-clock hour when daylight saving starts or ends.
+// A Sunday 20:00 New York run is 01:00 UTC Monday before the spring change
+// (EST) and 00:00 UTC Monday after it (EDT); a UTC schedule can't do that.
+func TestNextRunUnixAtKeepsLocalHourAcrossDST(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("tz database unavailable: %v", err)
+	}
+	days := []string{"sun"}
+	cases := []struct {
+		name string
+		now  time.Time
+		want time.Time // expected instant, as New York wall time
+	}{
+		{"before spring forward", time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC), time.Date(2026, 3, 8, 20, 0, 0, 0, ny)},
+		{"after spring forward", time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC), time.Date(2026, 3, 15, 20, 0, 0, 0, ny)},
+		{"week of fall back", time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC), time.Date(2026, 11, 1, 20, 0, 0, 0, ny)},
+		{"after fall back", time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC), time.Date(2026, 11, 8, 20, 0, 0, 0, ny)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := nextRunUnixAt(days, "20:00", "America/New_York", tc.now)
+			if !ok {
+				t.Fatal("got ok = false")
+			}
+			if got != tc.want.Unix() {
+				t.Errorf("next run = %s, want %s", time.Unix(got, 0).In(ny), tc.want)
+			}
+			if h := time.Unix(got, 0).In(ny).Hour(); h != 20 {
+				t.Errorf("local hour = %d, want 20", h)
+			}
+		})
+	}
+
+	// The weekday is the zone's, not UTC's: 20:00 Sunday in New York is already
+	// Monday in UTC, so a "sun" schedule must not be read as a UTC Sunday.
+	got, _ := nextRunUnixAt(days, "20:00", "America/New_York", time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC))
+	if wd := time.Unix(got, 0).In(ny).Weekday(); wd != time.Sunday {
+		t.Errorf("weekday = %s, want Sunday in the schedule zone", wd)
 	}
 }

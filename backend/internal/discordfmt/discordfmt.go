@@ -67,7 +67,7 @@ func BuildPost(team *models.Team, primary *models.Encounter, groupings []models.
 		if time.Now().Unix() < runAtUnix {
 			L = append(L, fmt.Sprintf("\U0001F5D3\uFE0F  Next run: <t:%d:F> (<t:%d:R>)", runAtUnix, runAtUnix))
 		}
-	} else if unix, ok := nextRunUnix(team.ScheduleDays, team.ScheduleTime); ok {
+	} else if unix, ok := nextRunUnix(team.ScheduleDays, team.ScheduleTime, team.ScheduleTimezone); ok {
 		L = append(L, fmt.Sprintf("\U0001F5D3\uFE0F  Next run: <t:%d:F> (<t:%d:R>)", unix, unix))
 	} else if s := scheduleFallback(team); s != "" {
 		L = append(L, "\U0001F5D3\uFE0F  "+s)
@@ -925,7 +925,11 @@ func scheduleFallback(team *models.Team) string {
 	if team.ScheduleTime == "" {
 		return "Schedule: " + days
 	}
-	return fmt.Sprintf("Schedule: %s · %s UTC", days, team.ScheduleTime)
+	zone := "UTC"
+	if team.ScheduleTimezone != "" {
+		zone = team.ScheduleTimezone
+	}
+	return fmt.Sprintf("Schedule: %s · %s %s", days, team.ScheduleTime, zone)
 }
 
 func dayLabels(days []string) string {
@@ -945,25 +949,41 @@ var weekdayByDay = map[string]time.Weekday{
 }
 
 // NextRunUnix returns the Unix time (seconds) of the next scheduled run for a
-// recurring schedule (days + UTC HH:MM), matching the dynamic timestamp shown on
-// the post. ok is false when the schedule is unset/invalid. Exported so the bot
-// can schedule the pre-run ping at the same instant the post advertises.
-func NextRunUnix(days []string, hhmm string) (int64, bool) {
-	return nextRunUnix(days, hhmm)
+// recurring schedule (days + HH:MM wall-clock in the IANA zone tz, UTC when tz is
+// empty), matching the dynamic timestamp shown on the post. ok is false when the
+// schedule is unset/invalid. Exported so the bot can schedule the pre-run ping at
+// the same instant the post advertises.
+func NextRunUnix(days []string, hhmm, tz string) (int64, bool) {
+	return nextRunUnix(days, hhmm, tz)
 }
 
 // nextRunUnix returns the Unix time (seconds) of the next occurrence of the
-// recurring weekly schedule (one of days, at the UTC HH:MM time), or ok=false
-// when either is unset/invalid. The schedule has no date, so the nearest future
+// recurring weekly schedule (one of days, at the HH:MM wall-clock time in zone
+// tz), or ok=false when either is unset/invalid. Days and time are interpreted in
+// tz, so the run keeps the same local hour across daylight saving changes. An
+// empty or unknown tz means UTC. The schedule has no date, so the nearest future
 // match within the coming week is used. The emitted Discord timestamp then
 // renders in each viewer's own timezone.
-func nextRunUnix(days []string, hhmm string) (int64, bool) {
-	return nextRunUnixAt(days, hhmm, time.Now())
+func nextRunUnix(days []string, hhmm, tz string) (int64, bool) {
+	return nextRunUnixAt(days, hhmm, tz, time.Now())
+}
+
+// scheduleLocation resolves a stored schedule zone, falling back to UTC for ”
+// (legacy rows) or a name this build's tz database doesn't know.
+func scheduleLocation(tz string) *time.Location {
+	if tz == "" {
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
 }
 
 // nextRunUnixAt is nextRunUnix with the current instant passed in, so the
 // weekday arithmetic can be exercised against a fixed clock.
-func nextRunUnixAt(days []string, hhmm string, now time.Time) (int64, bool) {
+func nextRunUnixAt(days []string, hhmm, tz string, now time.Time) (int64, bool) {
 	if len(days) == 0 || hhmm == "" {
 		return 0, false
 	}
@@ -980,10 +1000,13 @@ func nextRunUnixAt(days []string, hhmm string, now time.Time) (int64, bool) {
 	if len(want) == 0 {
 		return 0, false
 	}
-	now = now.UTC()
-	base := time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+	loc := scheduleLocation(tz)
+	now = now.In(loc)
+	// Build each candidate from its calendar date in loc (not by adding 24h to an
+	// instant), so the wall-clock hour is preserved across a DST change.
 	for offset := 0; offset < 8; offset++ {
-		cand := base.AddDate(0, 0, offset)
+		d := now.AddDate(0, 0, offset)
+		cand := time.Date(d.Year(), d.Month(), d.Day(), t.Hour(), t.Minute(), 0, 0, loc)
 		if want[cand.Weekday()] && cand.After(now) {
 			return cand.Unix(), true
 		}

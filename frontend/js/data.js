@@ -306,13 +306,14 @@ function shortZoneName(timeZone) {
 }
 
 // Build a short, human-readable schedule string in the **viewer's** current
-// timezone, e.g. "Mon, Wed · 17:00 PST". The stored `time` is in UTC and is
+// timezone, e.g. "Mon, Wed · 17:00 PST". The stored days+`time` are wall-clock in
+// the team's schedule zone (`scheduleZone`, UTC when empty/legacy) and are
 // converted to the viewer's zone for display.
-function formatSchedule(days, time) {
+function formatSchedule(days, time, scheduleZone) {
   const localZone = localTimezone();
-  // Stored days+time are UTC; shift the days alongside the time so a run that
-  // crosses midnight in the viewer's zone lands on the right weekday.
-  const conv = convertWallTimeFull(time, "UTC", localZone);
+  // Shift the days alongside the time so a run that crosses midnight in the
+  // viewer's zone lands on the right weekday.
+  const conv = convertWallTimeFull(time, scheduleZone || "UTC", localZone);
   const labels = shiftDayKeys(days, conv.dayDelta).map((d) => labelFor(DAYS, d));
   const dayText = labels.length ? labels.join(", ") : "";
   const localTime = time ? conv.time : "";

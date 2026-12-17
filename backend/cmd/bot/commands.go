@@ -778,7 +778,7 @@ func (b *bot) handlePost(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	// and disappears once the run is past. 0 when the team has no concrete
 	// schedule (BuildPost then falls back to the plain day/time text).
 	var runAtUnix int64
-	if unix, ok := discordfmt.NextRunUnix(team.ScheduleDays, team.ScheduleTime); ok {
+	if unix, ok := discordfmt.NextRunUnix(team.ScheduleDays, team.ScheduleTime, team.ScheduleTimezone); ok {
 		runAtUnix = unix
 	}
 	names := b.resolveRosterNames(s, i.GuildID, team)

@@ -145,18 +145,23 @@ column; the `User` JSON model hides it (`json:"-"`).
   (`"HH:MM"` 24h **in UTC**, `''` when unset). Day keys validated against
   `ValidDays`. (`005_team_timezone.sql` added a `schedule_timezone` column that
   `010_drop_schedule_timezone.sql` later removes — see Timezones below.)
-- **Timezones**: `schedule_time` is stored in **UTC** and is **always set and
-  shown in the viewer's own current timezone** — there is no manual timezone
-  picker. The frontend converts the time UTC→local on read and local→UTC on save
-  (`convertWallTime` / `formatSchedule` in `data.js`); the server just stores the
-  UTC `"HH:MM"`. (Earlier the time was stored in a per-team reference zone
-  `schedule_timezone`; that column is dropped in `010_drop_schedule_timezone.sql`.)
-  The server embeds `time/tzdata` so zone conversions work in the Alpine image.
-  Note: recurring weekly times have no date, so conversions near a DST boundary
-  can be off by an hour (acceptable trade-off). (`009_team_timezones.sql` once
-  added a `team_timezones TEXT[]` list of extra display zones, but it was never
-  read for display — viewers always see their own zone — so it is dropped in
-  `031_drop_team_timezones.sql`.)
+- **Timezones** (`064_team_schedule_timezone.sql`): `schedule_days` +
+  `schedule_time` are **wall-clock values in `teams.schedule_timezone`** (an IANA
+  zone such as `America/New_York`), so a run keeps the same local hour when DST
+  starts or ends. `''` marks a **legacy** row whose days/time are still UTC. The
+  bot computes the next run in that zone (`discordfmt.NextRunUnix(days, hhmm, tz)`,
+  built from each candidate's calendar date, not +24h). The frontend shows the
+  schedule in each viewer's own zone (`formatSchedule` / `convertWallTimeFull`
+  in `data.js`, `storedScheduleInViewerZone` in `app.js`); on save, `metaPayload`
+  re-sends the stored schedule untouched when the inputs still match it, and
+  otherwise stores the editor's inputs **in the editor's zone** (this also
+  upgrades a legacy UTC schedule, same instant, the first time it is saved).
+  The handler validates the zone with `time.LoadLocation`; the server embeds
+  `time/tzdata` so zones work in the Alpine image. The viewer-side display
+  conversion still uses today's offset, so it can show an hour off for a viewer
+  in a zone whose DST differs from the schedule zone's. (Older history: the zone
+  column was once dropped in `010_drop_schedule_timezone.sql` and a
+  `team_timezones` list in `031_drop_team_timezones.sql`.)
 - **Access**: a single `team_members` lookup yields the caller's role —
   `owner`, `editor`, or `viewer`. Owners and editors can rename a team and edit
   players; **viewers are read-only**; **only the owner** can delete the team or
