@@ -261,17 +261,15 @@ The `seed` service creates a permanent **admin** account. After bootstrapping:
 ### Scheduled backups (cron)
 
 The `backup` service is one-shot, so schedule it with the host's cron. Replace
-`/opt/core-team-builder` with the checkout path and `/backup/core-team-builder`
-with the host directory mounted at `/backups` in the `backup` service
-(`volumes:` in `docker-compose.yml`; `./backups` by default).
+`/opt/core-team-builder` with the checkout path.
 
 Edit the crontab of a user who can run Docker (`crontab -e`):
 
 ```cron
-# Daily at 02:00: dump the database, then delete dumps older than 14 days.
-# The prune only runs if the dump succeeded (&&), so a failing backup never
-# erases the history. -T is required: cron has no TTY.
-0 2 * * * cd /opt/core-team-builder && docker compose --profile backup run --rm -T backup >> /var/log/ctb-backup.log 2>&1 && find /backup/core-team-builder -maxdepth 1 -name '*.dump' -mtime +14 -delete
+# Daily at 02:00. The backup task also purges dumps older than
+# BACKUP_RETENTION_DAYS (default 14), and only after a good dump, so a failing
+# backup never erases the history. -T is required: cron has no TTY.
+0 2 * * * cd /opt/core-team-builder && docker compose --profile backup run --rm -T backup >> /var/log/ctb-backup.log 2>&1
 ```
 
 Notes:
@@ -279,8 +277,9 @@ Notes:
 - Check it works once by hand before relying on it: run the `docker compose …
   backup` part and confirm a new `*.dump` appears; the log shows
   `Backup complete: …`.
-- Change `+14` to keep more or fewer days. Make sure the log file is writable by
-  that user (or log to a path under their home).
+- Set `BACKUP_RETENTION_DAYS` in `.env` to keep more or fewer days (`0` turns
+  the purge off). Make sure the log file is writable by that user (or log to a
+  path under their home).
 - Dumps stay on the same machine. Copy them off-host too (e.g. `rsync` or
   `rclone` in a second cron line shortly after the backup) so a disk failure
   doesn't take the data and its backups together.

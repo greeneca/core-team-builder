@@ -183,6 +183,9 @@ services:
   # custom (-Fc) format to a timestamped file under ./backups on the host. Behind
   # the "backup" profile so it is NOT started by a plain `docker compose up`.
   # Run it explicitly:  docker compose --profile backup run --rm backup
+  # After a good dump (written to a .partial file, checked with pg_restore --list,
+  # then renamed) it purges dumps older than BACKUP_RETENTION_DAYS (default 14;
+  # 0 keeps everything). A failed dump never purges anything.
   backup:
     profiles: ["backup"]
     image: postgres:16-alpine
@@ -192,6 +195,7 @@ services:
       PGUSER: ${POSTGRES_USER}
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGDATABASE: ${POSTGRES_DB}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
     entrypoint:
       - sh
       - -c
@@ -199,9 +203,23 @@ services:
         set -eu
         mkdir -p /backups
         out="/backups/${POSTGRES_DB}-$$(date +%Y%m%d-%H%M%S).dump"
+        tmp="$$out.partial"
         echo "Backing up database '$$PGDATABASE' to $$out ..."
-        pg_dump --format=custom --no-owner --no-privileges --file "$$out"
+        if ! { pg_dump --format=custom --no-owner --no-privileges --file "$$tmp" \
+               && pg_restore --list "$$tmp" >/dev/null \
+               && mv "$$tmp" "$$out"; }; then
+          echo "ERROR: backup failed; old backups were kept." >&2
+          find /backups -maxdepth 1 -name '*.partial' -delete
+          exit 1
+        fi
         echo "Backup complete: $$out"
+        case "$$BACKUP_RETENTION_DAYS" in
+          ""|0|*[!0-9]*) echo "Purge skipped (BACKUP_RETENTION_DAYS=$$BACKUP_RETENTION_DAYS)." ;;
+          *)
+            echo "Purging backups older than $$BACKUP_RETENTION_DAYS days ..."
+            find /backups -maxdepth 1 -name '*.dump' -mtime +"$$BACKUP_RETENTION_DAYS" -print -delete
+            ;;
+        esac
     volumes:
       - /backup/core-team-builder:/backups
     depends_on:
