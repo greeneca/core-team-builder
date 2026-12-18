@@ -203,7 +203,7 @@ services:
         pg_dump --format=custom --no-owner --no-privileges --file "$$out"
         echo "Backup complete: $$out"
     volumes:
-      - ./backups:/backups
+      - /backup/core-team-builder:/backups
     depends_on:
       db:
         condition: service_healthy

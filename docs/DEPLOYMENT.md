@@ -245,7 +245,8 @@ The `seed` service creates a permanent **admin** account. After bootstrapping:
         timestamped `pg_dump` custom-format file to `./backups/`.
       - Restore: `RESTORE_FILE=<name>.dump docker compose --profile restore run
         --rm restore` restores that file (drops existing objects first).
-      Run these on a schedule (e.g. cron invoking the backup service).
+      Run the backup on a schedule with cron — see **Scheduled backups (cron)**
+      below.
 - [ ] **Log monitoring:** watch backend logs for `audit: share lookup miss`
       bursts (username enumeration attempts) and repeated `429`s at the edge.
 - [ ] **Image updates:** rebuild periodically to pick up base-image
@@ -254,6 +255,37 @@ The `seed` service creates a permanent **admin** account. After bootstrapping:
 - [ ] **Secret rotation:** rotating `JWT_SECRET` invalidates all access tokens
       immediately; clients re-authenticate via refresh (refresh tokens are
       DB-backed and unaffected by the signing-secret change).
+
+---
+
+### Scheduled backups (cron)
+
+The `backup` service is one-shot, so schedule it with the host's cron. Replace
+`/opt/core-team-builder` with the checkout path and `/backup/core-team-builder`
+with the host directory mounted at `/backups` in the `backup` service
+(`volumes:` in `docker-compose.yml`; `./backups` by default).
+
+Edit the crontab of a user who can run Docker (`crontab -e`):
+
+```cron
+# Daily at 02:00: dump the database, then delete dumps older than 14 days.
+# The prune only runs if the dump succeeded (&&), so a failing backup never
+# erases the history. -T is required: cron has no TTY.
+0 2 * * * cd /opt/core-team-builder && docker compose --profile backup run --rm -T backup >> /var/log/ctb-backup.log 2>&1 && find /backup/core-team-builder -maxdepth 1 -name '*.dump' -mtime +14 -delete
+```
+
+Notes:
+
+- Check it works once by hand before relying on it: run the `docker compose …
+  backup` part and confirm a new `*.dump` appears; the log shows
+  `Backup complete: …`.
+- Change `+14` to keep more or fewer days. Make sure the log file is writable by
+  that user (or log to a path under their home).
+- Dumps stay on the same machine. Copy them off-host too (e.g. `rsync` or
+  `rclone` in a second cron line shortly after the backup) so a disk failure
+  doesn't take the data and its backups together.
+- Restore with `RESTORE_FILE=<name>.dump docker compose --profile restore run
+  --rm restore` (see above); it drops existing objects first.
 
 ---
 

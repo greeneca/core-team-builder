@@ -76,8 +76,8 @@ RESTORE_FILE=core_team_builder-20260623-143000.dump \
   docker compose --profile restore run --rm restore
 ```
 
-See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for production guidance and the
-backup/restore details.
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for production guidance, the
+backup/restore details, and a ready-made cron job for scheduled backups.
 
 ---
 
