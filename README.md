@@ -68,10 +68,10 @@ These services are kept out of a plain `docker compose up` behind profiles:
 # Discord bot (requires DISCORD_BOT_TOKEN in .env)
 docker compose --profile bot up
 
-# On-demand database backup -> ./backups/<db>-<timestamp>.dump
+# On-demand database backup -> /backup/core-team-builder/<db>-<timestamp>.dump
 docker compose --profile backup run --rm backup
 
-# Restore a dump (set RESTORE_FILE to a filename under ./backups)
+# Restore a dump (set RESTORE_FILE to a filename under /backup/core-team-builder)
 RESTORE_FILE=core_team_builder-20260623-143000.dump \
   docker compose --profile restore run --rm restore
 ```
@@ -162,7 +162,7 @@ fixed in the review pass.
   flow does this right with `canActAsRunAdminInGuild` on every step; mirror it.
 - **`backup` / `restore` run as root.** Both one-shot services use
   `postgres:16-alpine` with no `user:`, unlike the hardened long-running
-  services. Adding one risks breaking writes to the bind-mounted `./backups`, so
+  services. Adding one risks breaking writes to the bind-mounted `/backup/core-team-builder`, so
   it needs testing against a real dump/restore cycle.
 - **`set_real_ip_from` trusts all RFC1918 ranges.** Fine when the upstream TLS
   proxy is the only ingress, but anything on those networks can spoof

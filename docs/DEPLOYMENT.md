@@ -242,7 +242,7 @@ The `seed` service creates a permanent **admin** account. After bootstrapping:
       `backup` / `restore` compose services (behind their own profiles, so they
       are **not** started by a plain `docker compose up`):
       - Back up: `docker compose --profile backup run --rm backup` writes a
-        timestamped `pg_dump` custom-format file to `./backups/`.
+        timestamped `pg_dump` custom-format file to `/backup/core-team-builder/`.
       - Restore: `RESTORE_FILE=<name>.dump docker compose --profile restore run
         --rm restore` restores that file (drops existing objects first).
       Run the backup on a schedule with cron — see **Scheduled backups (cron)**

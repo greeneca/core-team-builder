@@ -180,7 +180,7 @@ services:
     pids_limit: 100
 
   # On-demand database backup. Dumps the whole database with pg_dump in the
-  # custom (-Fc) format to a timestamped file under ./backups on the host. Behind
+  # custom (-Fc) format to a timestamped file under /backup/core-team-builder on the host. Behind
   # the "backup" profile so it is NOT started by a plain `docker compose up`.
   # Run it explicitly:  docker compose --profile backup run --rm backup
   # After a good dump (written to a .partial file, checked with pg_restore --list,
@@ -189,6 +189,10 @@ services:
   backup:
     profiles: ["backup"]
     image: postgres:16-alpine
+    # Runs as the host user that owns the backup folder (BACKUP_UID/BACKUP_GID in
+    # .env), because cap_drop ALL removes root's permission bypass. Dumps are then
+    # owned by that user.
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
     environment:
       PGHOST: db
       PGPORT: "5432"
@@ -238,14 +242,17 @@ services:
     pids_limit: 100
 
   # On-demand database restore. Restores a pg_dump custom-format file from
-  # ./backups into the database, dropping existing objects first. Behind the
+  # /backup/core-team-builder into the database, dropping existing objects first. Behind the
   # "restore" profile so it is NOT started by a plain `docker compose up`. Set
-  # RESTORE_FILE to the dump's name (relative to ./backups) and run:
+  # RESTORE_FILE to the dump's name (relative to /backup/core-team-builder) and run:
   #   RESTORE_FILE=core_team_builder-20260623-143000.dump \
   #     docker compose --profile restore run --rm restore
   restore:
     profiles: ["restore"]
     image: postgres:16-alpine
+    # Same user as the backup service: pg_dump writes dumps readable only by their
+    # owner (mode 0600), so the restore must run as that owner to read them.
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
     environment:
       PGHOST: db
       PGPORT: "5432"
@@ -259,7 +266,7 @@ services:
       - |
         set -eu
         if [ -z "$${RESTORE_FILE:-}" ]; then
-          echo "ERROR: set RESTORE_FILE to a dump filename under ./backups." >&2
+          echo "ERROR: set RESTORE_FILE to a dump filename under /backup/core-team-builder." >&2
           echo "Available backups:" >&2
           ls -1 /backups 2>/dev/null || echo "  (none)" >&2
           exit 1
@@ -274,7 +281,7 @@ services:
           --dbname "$$PGDATABASE" "$$src"
         echo "Restore complete."
     volumes:
-      - ./backups:/backups:ro
+      - /backup/core-team-builder:/backups:ro
     depends_on:
       db:
         condition: service_healthy
